@@ -14,9 +14,8 @@ public class McpDiscoveryOptions
     public string RegistrationEndpoint { get; set; } = string.Empty;
 
     /// <summary>
-    /// 本资源服务的标识符（RFC 9728 PRM 的 `resource` 字段，必须与 auth server
-    /// 上该资源条目的 resource_url 完全一致）。
-    /// 留空时 PRM 端点回退用请求的 `scheme://host`。
+    /// 资源服务的公开 URL，可包含 /mcp。授权服务器须接受 /mcp 作为 OAuth resource。
+    /// 留空时从请求推导，仅适合直接访问的环境。
     /// </summary>
     public string ResourceUrl { get; set; } = string.Empty;
 }

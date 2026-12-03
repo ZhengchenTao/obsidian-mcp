@@ -27,8 +27,8 @@ OAuth server, and nas-auth can front any service that verifies JWTs.
 ## How a request gets in
 
 ```
-MCP client (Claude, ChatGPT, Cursor …)
-    │ 1. GET /.well-known/oauth-protected-resource   → which auth server to use
+MCP client (Gemini, Claude, ChatGPT, Cursor …)
+    │ 1. GET /.well-known/oauth-protected-resource/mcp → which auth server to use
     │ 2. OAuth authorization code + PKCE              (against that server)
     │ 3. POST /mcp with Bearer <JWT>  (aud=obsidian, scope read:obsidian / write:obsidian)
     ▼
@@ -73,7 +73,7 @@ Environment variables, `__` for nesting.
 | `Mcp__OAuthDiscovery__AuthorizationEndpoint` | – | Required |
 | `Mcp__OAuthDiscovery__TokenEndpoint` | – | Required |
 | `Mcp__OAuthDiscovery__RegistrationEndpoint` | – | The auth server's `/register`, if it supports dynamic registration |
-| `Mcp__OAuthDiscovery__ResourceUrl` | request host | The RFC 9728 `resource` value. Must match what the auth server expects. |
+| `Mcp__OAuthDiscovery__ResourceUrl` | request URL | Public base URL used in OAuth discovery. Set it explicitly when running behind a proxy. |
 | `AuditLog__Directory` | `/app/logs` | One audit log file per day |
 
 With nas-auth that comes down to:
@@ -89,8 +89,24 @@ Mcp__OAuthDiscovery__RegistrationEndpoint=https://auth.example.com/register
 Mcp__OAuthDiscovery__ResourceUrl=https://obsidian-mcp.example.com
 ```
 
-and an `obsidian` entry in nas-auth's `resources.json` with the same
-`resource_url`.
+Register the same base URL in nas-auth's `obsidian` resource entry. nas-auth also
+accepts the `/mcp` subpath. If you use a different authorization server, register
+the full `/mcp` URL as an accepted OAuth `resource`.
+
+## Connecting from Gemini and other remote clients
+
+Use `https://obsidian-mcp.example.com/mcp` with Streamable HTTP. Send
+`Accept: application/json, text/event-stream` with each POST. Carry the `Mcp-Session-Id`
+and negotiated `MCP-Protocol-Version` in subsequent requests. The initialized
+notification returns `202 Accepted` with an empty body. An optional GET to `/mcp`
+returns `405 Method Not Allowed` with `Allow: POST, DELETE`. Use DELETE to close
+an authenticated session.
+
+The POST challenge points to `/.well-known/oauth-protected-resource/mcp`. Its
+`resource` is the public MCP endpoint URL. Keep `/mcp` and the discovery URLs
+uncached and reachable by API clients. Configure the proxy to stream the SSE
+responses to POST without buffering. A cold RS256 discovery attempt has a
+three-second deadline and returns `503` if the signing keys are unavailable.
 
 ## Which auth server
 
@@ -122,6 +138,7 @@ docker run --rm -p 8080:8080 \
   -e Mcp__OAuthDiscovery__Issuer=https://auth.example.com \
   -e Mcp__OAuthDiscovery__AuthorizationEndpoint=https://auth.example.com/authorize \
   -e Mcp__OAuthDiscovery__TokenEndpoint=https://auth.example.com/token \
+  -e Mcp__OAuthDiscovery__ResourceUrl=https://obsidian-mcp.example.com \
   -e Vault__Blacklist__0=Private \
   obsidian-mcp
 ```
@@ -146,7 +163,7 @@ dotnet user-jwts create --issuer https://auth.example.com --audience obsidian \
   --name tester --claim sub=tester --claim scope="read:obsidian write:obsidian"
 
 npx @modelcontextprotocol/inspector
-# Streamable HTTP, http://localhost:5000/mcp, paste the token as Bearer
+# Streamable HTTP, http://localhost:5117/mcp, paste the token as Bearer
 ```
 
 Tests: `dotnet test obsidian-mcp.Tests`.

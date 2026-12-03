@@ -15,8 +15,8 @@ MCP 客户端从 MCP 服务的元数据里找到授权服务，自己注册，�
 ## 请求怎么进来
 
 ```
-MCP 客户端（Claude、ChatGPT、Cursor …）
-    │ 1. GET /.well-known/oauth-protected-resource   → 该找哪个授权服务
+MCP 客户端（Gemini、Claude、ChatGPT、Cursor …）
+    │ 1. GET /.well-known/oauth-protected-resource/mcp → 该找哪个授权服务
     │ 2. OAuth 授权码 + PKCE                           （对那个授权服务）
     │ 3. POST /mcp，带 Bearer <JWT>（aud=obsidian，scope 为 read:obsidian / write:obsidian）
     ▼
@@ -58,7 +58,7 @@ obsidian-mcp
 | `Mcp__OAuthDiscovery__AuthorizationEndpoint` | – | 必填 |
 | `Mcp__OAuthDiscovery__TokenEndpoint` | – | 必填 |
 | `Mcp__OAuthDiscovery__RegistrationEndpoint` | – | 授权服务的 `/register`，支持动态注册时填 |
-| `Mcp__OAuthDiscovery__ResourceUrl` | 请求的 host | RFC 9728 的 `resource`，要和授权服务那边一致 |
+| `Mcp__OAuthDiscovery__ResourceUrl` | 请求 URL | OAuth 发现使用的公开基址。部署在反代后时显式配置。 |
 | `AuditLog__Directory` | `/app/logs` | 审计日志，一天一个文件 |
 
 对接 nas-auth 就是这些：
@@ -74,7 +74,13 @@ Mcp__OAuthDiscovery__RegistrationEndpoint=https://auth.example.com/register
 Mcp__OAuthDiscovery__ResourceUrl=https://obsidian-mcp.example.com
 ```
 
-再在 nas-auth 的 `resources.json` 里加一个 `obsidian` 条目，`resource_url` 填同一个地址。
+在 nas-auth 的 `obsidian` 条目中登记同一个基址，nas-auth 也接受它的 `/mcp` 子路径。使用其他授权服务器时，将完整的 `/mcp` 地址登记为允许的 OAuth `resource`。
+
+## Gemini 和其他远程客户端
+
+接入地址为 `https://obsidian-mcp.example.com/mcp`，传输方式选 Streamable HTTP。POST 请求携带 `Accept: application/json, text/event-stream`，初始化后的请求带上 `Mcp-Session-Id` 和协商出的 `MCP-Protocol-Version`。`notifications/initialized` 返回空体 `202`。`GET /mcp` 返回 `405` 和 `Allow: POST, DELETE`。已认证的客户端可用 `DELETE /mcp` 结束会话。
+
+POST 的 OAuth 挑战头指向 `/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是公开的 MCP 端点地址。反代对 `/mcp` 和发现端点应绕过缓存，逐块转发 POST 的 SSE 响应。RS256 冷启动获取公钥的等待上限为 3 秒，公钥暂不可用时返回 `503`。
 
 ## 用哪个授权服务
 
@@ -98,6 +104,7 @@ docker run --rm -p 8080:8080 \
   -e Mcp__OAuthDiscovery__Issuer=https://auth.example.com \
   -e Mcp__OAuthDiscovery__AuthorizationEndpoint=https://auth.example.com/authorize \
   -e Mcp__OAuthDiscovery__TokenEndpoint=https://auth.example.com/token \
+  -e Mcp__OAuthDiscovery__ResourceUrl=https://obsidian-mcp.example.com \
   -e Vault__Blacklist__0=Private \
   obsidian-mcp
 ```
@@ -121,7 +128,7 @@ dotnet user-jwts create --issuer https://auth.example.com --audience obsidian \
   --name tester --claim sub=tester --claim scope="read:obsidian write:obsidian"
 
 npx @modelcontextprotocol/inspector
-# 选 Streamable HTTP，地址 http://localhost:5000/mcp，把 token 填进 Bearer
+# 选 Streamable HTTP，地址 http://localhost:5117/mcp，把 token 填进 Bearer
 ```
 
 测试：`dotnet test obsidian-mcp.Tests`。

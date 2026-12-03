@@ -4,12 +4,10 @@ namespace ObsidianMcp.Endpoints;
 
 public static class DiscoveryEndpoints
 {
+    private const string ProtectedResourceMetadataPath = "/.well-known/oauth-protected-resource";
+
     /// <summary>
-    /// 注册两个 well-known 端点：
-    /// 1. /.well-known/oauth-authorization-server (RFC 8414)：指向配置的 AS
-    /// 2. /.well-known/oauth-protected-resource (RFC 9728)：告诉客户端这个资源
-    ///    的 identifier 是什么 + 用哪个 AS。客户端读到 PRM 后会在
-    ///    /authorize 请求里带 resource=<identifier>，满足 AS 的 RFC 8707 校验。
+    /// 发布授权服务器元数据和 RFC 9728 保护资源元数据。
     /// </summary>
     public static void MapDiscoveryEndpoints(this WebApplication app)
     {
@@ -30,20 +28,32 @@ public static class DiscoveryEndpoints
         .AllowAnonymous()
         .WithName("OAuthDiscovery");
 
-        app.MapGet("/.well-known/oauth-protected-resource", (HttpContext ctx, McpDiscoveryOptions opts) =>
-        {
-            var resourceUrl = string.IsNullOrWhiteSpace(opts.ResourceUrl)
-                ? $"{ctx.Request.Scheme}://{ctx.Request.Host}"
-                : opts.ResourceUrl;
-            return Results.Ok(new
-            {
-                resource = resourceUrl,
-                authorization_servers = new[] { opts.Issuer },
-                scopes_supported = new[] { "read:obsidian", "write:obsidian" },
-                bearer_methods_supported = new[] { "header" },
-            });
-        })
-        .AllowAnonymous()
-        .WithName("ProtectedResourceMetadata");
+        app.MapGet(ProtectedResourceMetadataPath, (HttpRequest request, McpDiscoveryOptions opts) =>
+            ProtectedResource(GetPublicBaseUrl(request, opts), opts)).AllowAnonymous();
+        app.MapGet(ProtectedResourceMetadataPath + McpEndpoints.Route, (HttpRequest request, McpDiscoveryOptions opts) =>
+            ProtectedResource(GetPublicBaseUrl(request, opts) + McpEndpoints.Route, opts)).AllowAnonymous();
     }
+
+    internal static string GetMcpMetadataUrl(HttpRequest request, McpDiscoveryOptions opts)
+    {
+        var resource = new Uri(GetPublicBaseUrl(request, opts) + McpEndpoints.Route);
+        return resource.GetLeftPart(UriPartial.Authority) + ProtectedResourceMetadataPath + resource.AbsolutePath;
+    }
+
+    private static string GetPublicBaseUrl(HttpRequest request, McpDiscoveryOptions opts)
+    {
+        var url = string.IsNullOrWhiteSpace(opts.ResourceUrl)
+            ? $"{request.Scheme}://{request.Host}{request.PathBase}"
+            : opts.ResourceUrl;
+        url = url.TrimEnd('/');
+        return url.EndsWith(McpEndpoints.Route, StringComparison.OrdinalIgnoreCase) ? url[..^McpEndpoints.Route.Length] : url;
+    }
+
+    private static IResult ProtectedResource(string resource, McpDiscoveryOptions opts) => Results.Ok(new
+    {
+        resource,
+        authorization_servers = new[] { opts.Issuer },
+        scopes_supported = new[] { "read:obsidian", "write:obsidian" },
+        bearer_methods_supported = new[] { "header" },
+    });
 }

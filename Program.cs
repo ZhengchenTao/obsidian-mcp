@@ -60,6 +60,8 @@ var app = builder.Build();
 
 // ─── Middleware 顺序（顺序不能乱）───────────────────────────────────────────
 
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments(McpEndpoints.Route),
+    branch => branch.Use(McpEndpoints.HandleTransportErrorsAsync));
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -68,7 +70,7 @@ app.UseAuthorization();
 // /.well-known/oauth-authorization-server（不需要认证）
 app.MapDiscoveryEndpoints();
 
-// 健康检查（方便 docker compose 和 NPM 探活）
+// 健康检查（方便 Docker 和反代探活）
 app.MapGet("/health", () => Results.Ok(new { status = "ok", time = DateTime.UtcNow }))
     .AllowAnonymous();
 
@@ -77,6 +79,8 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok", time = DateTime.UtcN
 //   - 读 tool 校验 read:obsidian
 //   - 写 tool 校验 write:obsidian
 // 这样客户端拿单一 scope（仅读 / 仅写）的 Token 都能正常用对应工具。
-app.MapMcp("/mcp").RequireAuthorization();
+app.MapObsidianMcp();
 
 app.Run();
+
+public partial class Program { }
