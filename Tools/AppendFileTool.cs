@@ -28,6 +28,7 @@ public class AppendFileTool(
         var user = GetUser();
         var clientId = GetClientId();
 
+        await resolver.WriteGate.WaitAsync();
         try
         {
             var absPath = resolver.Resolve(path);
@@ -55,6 +56,10 @@ public class AppendFileTool(
         {
             audit.LogWrite(user, clientId, "append_file", path, 0, ok: false, error: ex.Message);
             throw;
+        }
+        finally
+        {
+            resolver.WriteGate.Release();
         }
     }
 

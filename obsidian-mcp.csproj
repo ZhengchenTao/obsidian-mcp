@@ -30,6 +30,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.7" />
     <!-- glob 匹配 -->
     <PackageReference Include="Microsoft.Extensions.FileSystemGlobbing" Version="10.0.7" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
   </ItemGroup>
 
 </Project>

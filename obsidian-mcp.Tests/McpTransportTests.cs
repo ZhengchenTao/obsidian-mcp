@@ -67,7 +67,22 @@ public sealed class McpTransportTests : IDisposable
 
         using var listing = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, session);
         Assert.Equal(HttpStatusCode.OK, listing.StatusCode);
-        Assert.Contains("\"name\":\"list_files\"", await listing.Content.ReadAsStringAsync());
+        var toolList = await listing.Content.ReadAsStringAsync();
+        var data = Assert.Single(toolList.Split('\n'), line => line.StartsWith("data: ", StringComparison.Ordinal));
+        using var listed = JsonDocument.Parse(data[6..]);
+        var tools = listed.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("inputSchema"));
+        Assert.True(tools.ContainsKey("list_files"));
+        Assert.Equal(new[] { "path", "old_text", "new_text" }, Required("patch_file"));
+        Assert.Equal(new[] { "source", "destination" }, Required("move_path"));
+        Assert.Equal(new[] { "path" }, Required("delete_path"));
+        Assert.True(tools["patch_file"].GetProperty("properties").TryGetProperty("replace_all", out _));
+        Assert.True(tools["move_path"].GetProperty("properties").TryGetProperty("update_wikilinks", out _));
+        Assert.True(tools["delete_path"].GetProperty("properties").TryGetProperty("recursive", out _));
+        Assert.True(tools["list_vault_tree"].GetProperty("properties").TryGetProperty("include_meta", out _));
+
+        string?[] Required(string tool) => tools[tool].GetProperty("required").EnumerateArray()
+            .Select(parameter => parameter.GetString()).ToArray();
 
         using var close = await SendAsync(HttpMethod.Delete, bearer: _bearerToken, session: session);
         Assert.Equal(HttpStatusCode.OK, close.StatusCode);

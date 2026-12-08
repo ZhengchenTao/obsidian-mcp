@@ -29,6 +29,7 @@ public class WriteFileTool(
         var clientId = GetClientId();
         string? absPath = null;
 
+        await resolver.WriteGate.WaitAsync();
         try
         {
             absPath = resolver.Resolve(path);
@@ -47,6 +48,10 @@ public class WriteFileTool(
         {
             audit.LogWrite(user, clientId, "write_file", path, 0, ok: false, error: ex.Message);
             throw;
+        }
+        finally
+        {
+            resolver.WriteGate.Release();
         }
     }
 

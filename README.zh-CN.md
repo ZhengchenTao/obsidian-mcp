@@ -31,13 +31,16 @@ obsidian-mcp
 
 | 工具 | scope | |
 |---|---|---|
-| `list_vault_tree` | `read:obsidian` | 目录树，限深度 |
+| `list_vault_tree` | `read:obsidian` | 限深度目录树。`include_meta=true` 时返回文件大小、UTC 修改时间和 YAML 中已有的 `status`、`updated` |
 | `list_files` | `read:obsidian` | 某个目录下的文件和文件夹 |
 | `read_file` | `read:obsidian` | 文件内容（UTF-8）；大文件可用 `offset` / `limit`（字节） |
 | `search` | `read:obsidian` | 纯文本子串搜索，可加 glob 过滤 |
 | `get_metadata` | `read:obsidian` | 大小、修改时间、有没有 front matter |
 | `write_file` | `write:obsidian` | 新建或覆盖文件 |
 | `append_file` | `write:obsidian` | 往文件末尾追加 |
+| `patch_file` | `write:obsidian` | 原子替换一次精确匹配。`replace_all=true` 时替换全部匹配 |
+| `move_path` | `write:obsidian` | 移动或重命名文件和目录，目标的父目录须已存在。`update_wikilinks=true` 时更新能定位目标的 Wiki 链接 |
+| `delete_path` | `write:obsidian` | 移入 `.trash/<UTC YYYYMMDD-HHMMSS>/<原路径>` 并返回恢复路径。非空目录需 `recursive=true` |
 
 能读的地方就能写，限制只有黑名单和路径安全：不许 `..`、不许绝对路径、拒绝符号链接。`.obsidian`、`.trash`、`.git` 始终隐藏。想让某个文件夹（比如放密码的）彻底碰不到，加进 `Vault__Blacklist__N`。
 
@@ -109,7 +112,7 @@ docker run --rm -p 8080:8080 \
   obsidian-mcp
 ```
 
-要用 `write_file` / `append_file`，容器用户得对笔记库有写权限；不需要写就挂成只读（`:ro`）。
+写工具需要容器用户对笔记库有写权限。只读部署使用 `:ro` 挂载。
 
 本地开发用 HS256、自己签一个 token 最省事：
 

@@ -43,13 +43,16 @@ obsidian-mcp
 
 | Tool | Scope | |
 |---|---|---|
-| `list_vault_tree` | `read:obsidian` | Directory tree, depth-limited |
+| `list_vault_tree` | `read:obsidian` | Depth-limited directory tree. Set `include_meta=true` for file size, UTC modification time, and available YAML `status` and `updated` |
 | `list_files` | `read:obsidian` | Files and folders in one directory |
 | `read_file` | `read:obsidian` | File content (UTF-8); `offset` / `limit` in bytes for large files |
 | `search` | `read:obsidian` | Plain substring search, optional glob filter |
 | `get_metadata` | `read:obsidian` | Size, modified time, whether it has front matter |
 | `write_file` | `write:obsidian` | Create or overwrite a file |
 | `append_file` | `write:obsidian` | Append to a file |
+| `patch_file` | `write:obsidian` | Atomically replace one exact UTF-8 match, or all matches with `replace_all=true` |
+| `move_path` | `write:obsidian` | Move or rename a file or directory into an existing parent. Set `update_wikilinks=true` to update links with identifiable targets |
+| `delete_path` | `write:obsidian` | Move to `.trash/<UTC YYYYMMDD-HHMMSS>/<original path>` and return the recovery path. Nonempty directories require `recursive=true` |
 
 Writes are allowed wherever reads are. The limits are the blacklist and path
 safety: no `..`, no absolute paths, symlinks are refused. `.obsidian`,
@@ -143,8 +146,8 @@ docker run --rm -p 8080:8080 \
   obsidian-mcp
 ```
 
-The container user has to be able to write to the vault if you want
-`write_file` / `append_file`; mount it read-only (`:ro`) if you don't.
+The container user needs write access to the vault to use the write tools. Use a
+read-only mount (`:ro`) for a read-only deployment.
 
 For local development it's easiest to use HS256 and mint a token yourself:
 
