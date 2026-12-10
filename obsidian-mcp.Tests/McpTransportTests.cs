@@ -27,11 +27,16 @@ public sealed class McpTransportTests : IDisposable
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
     private readonly string _bearerToken;
+    private readonly string _readToken;
+    private readonly string _vaultRoot;
 
     public McpTransportTests()
     {
         var signingKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        _vaultRoot = Directory.CreateTempSubdirectory("obsidian-mcp-transport-").FullName;
+        File.WriteAllText(Path.Combine(_vaultRoot, "transport-probe.md"), "test fixture");
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+            .UseSetting("Vault:Root", _vaultRoot)
             .UseSetting("Jwt:Algorithm", "HS256")
             .UseSetting("Jwt:Issuer", Issuer)
             .UseSetting("Jwt:Audience", "obsidian")
@@ -40,32 +45,82 @@ public sealed class McpTransportTests : IDisposable
             .UseSetting("Mcp:OAuthDiscovery:ResourceUrl", Resource));
         _client = _factory.CreateClient();
         _client.Timeout = TimeSpan.FromSeconds(5);
-        var token = new JwtSecurityToken(Issuer, "obsidian", [new Claim("sub", "test")],
-            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(
-                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256));
-        _bearerToken = new JwtSecurityTokenHandler().WriteToken(token);
+        string CreateToken(params Claim[] claims) => new JwtSecurityTokenHandler().WriteToken(
+            new JwtSecurityToken(Issuer, "obsidian", [new Claim("sub", "test"), .. claims],
+                expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(
+                    new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256)));
+        _bearerToken = CreateToken();
+        _readToken = CreateToken(new Claim("scope", "read:obsidian"));
     }
 
     [Fact]
-    public async Task InitializedSessionDeclinesGetAndContinuesWithPost()
+    public async Task StatelessTransportAcceptsCachedIdOnlyWithAuthentication()
     {
-        using var initialize = await SendAsync(HttpMethod.Post, Initialize, _bearerToken);
+        const string staleSession = "cached-session-from-an-earlier-process";
+
+        using var anonymous = await SendAsync(HttpMethod.Post, ToolsList, session: staleSession);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        using var initialize = await SendAsync(HttpMethod.Post, Initialize, _bearerToken, staleSession);
+        Assert.Equal(HttpStatusCode.OK, initialize.StatusCode);
+        Assert.False(initialize.Headers.Contains("Mcp-Session-Id"));
+
+        using var get = await SendAsync(HttpMethod.Get, bearer: _bearerToken, session: staleSession);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
+        Assert.Equal(new[] { "POST" }, get.Content.Headers.Allow);
+
+        using var notification = await SendAsync(HttpMethod.Post,
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}""", _bearerToken, staleSession);
+        Assert.Equal(HttpStatusCode.Accepted, notification.StatusCode);
+        Assert.Empty(await notification.Content.ReadAsStringAsync());
+
+        using var list = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, staleSession);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.False(list.Headers.Contains("Mcp-Session-Id"));
+        Assert.Contains("list_files", await list.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task StatelessToolCallUsesTheCurrentRequestsScope()
+    {
+        const string request = """
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_files","arguments":{}}}
+            """;
+        const string staleSession = "cached-session-from-an-earlier-process";
+
+        using var allowed = await SendAsync(HttpMethod.Post, request, _readToken, staleSession);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains("transport-probe.md", await allowed.Content.ReadAsStringAsync());
+
+        using var denied = await SendAsync(HttpMethod.Post, request, _bearerToken, staleSession);
+        Assert.Equal(HttpStatusCode.OK, denied.StatusCode);
+        var deniedBody = await denied.Content.ReadAsStringAsync();
+        Assert.Contains("\"isError\":true", deniedBody);
+        Assert.DoesNotContain("transport-probe.md", deniedBody);
+    }
+
+    [Fact]
+    public async Task StatefulOptOutRetainsSessionLifecycle()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("Mcp:Stateless", "false"));
+        using var client = factory.CreateClient();
+        using var initialize = await SendAsync(HttpMethod.Post, Initialize, _bearerToken, client: client);
         Assert.Equal(HttpStatusCode.OK, initialize.StatusCode);
         Assert.Equal("text/event-stream", initialize.Content.Headers.ContentType?.MediaType);
         Assert.True(initialize.Headers.CacheControl?.NoTransform);
         var session = Assert.Single(initialize.Headers.GetValues("Mcp-Session-Id"));
 
-        using var get = await SendAsync(HttpMethod.Get, bearer: _bearerToken, session: session);
+        using var get = await SendAsync(HttpMethod.Get, bearer: _bearerToken, session: session, client: client);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
         Assert.Equal(new[] { "POST", "DELETE" }, get.Content.Headers.Allow);
         Assert.Empty(await get.Content.ReadAsStringAsync());
 
         using var notification = await SendAsync(HttpMethod.Post,
-            """{"jsonrpc":"2.0","method":"notifications/initialized"}""", _bearerToken, session);
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}""", _bearerToken, session, client: client);
         Assert.Equal(HttpStatusCode.Accepted, notification.StatusCode);
         Assert.Empty(await notification.Content.ReadAsStringAsync());
 
-        using var listing = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, session);
+        using var listing = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, session, client: client);
         Assert.Equal(HttpStatusCode.OK, listing.StatusCode);
         var toolList = await listing.Content.ReadAsStringAsync();
         var data = Assert.Single(toolList.Split('\n'), line => line.StartsWith("data: ", StringComparison.Ordinal));
@@ -84,9 +139,9 @@ public sealed class McpTransportTests : IDisposable
         string?[] Required(string tool) => tools[tool].GetProperty("required").EnumerateArray()
             .Select(parameter => parameter.GetString()).ToArray();
 
-        using var close = await SendAsync(HttpMethod.Delete, bearer: _bearerToken, session: session);
+        using var close = await SendAsync(HttpMethod.Delete, bearer: _bearerToken, session: session, client: client);
         Assert.Equal(HttpStatusCode.OK, close.StatusCode);
-        using var expired = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, session);
+        using var expired = await SendAsync(HttpMethod.Post, ToolsList, _bearerToken, session, client: client);
         Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
     }
 
@@ -138,7 +193,7 @@ public sealed class McpTransportTests : IDisposable
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string? body = null,
-        string? bearer = null, string? session = null)
+        string? bearer = null, string? session = null, HttpClient? client = null)
     {
         using var request = new HttpRequestMessage(method, "/mcp");
         request.Headers.Accept.ParseAdd("text/event-stream");
@@ -150,12 +205,14 @@ public sealed class McpTransportTests : IDisposable
             request.Headers.Add("Mcp-Session-Id", session);
             request.Headers.Add("MCP-Protocol-Version", ProtocolVersion);
         }
-        return await _client.SendAsync(request);
+        return await (client ?? _client).SendAsync(request);
     }
 
     public void Dispose()
     {
         _client.Dispose();
         _factory.Dispose();
+        File.Delete(Path.Combine(_vaultRoot, "transport-probe.md"));
+        Directory.Delete(_vaultRoot);
     }
 }

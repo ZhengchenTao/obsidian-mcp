@@ -6,13 +6,13 @@ internal static class McpEndpoints
 {
     internal const string Route = "/mcp";
 
-    public static void MapObsidianMcp(this WebApplication app)
+    public static void MapObsidianMcp(this WebApplication app, bool stateless)
     {
         // The tools only respond to client requests. Decline the optional GET stream
         // before authentication or the SDK can start an idle SSE connection.
         app.MapGet(Route, (HttpContext context) =>
         {
-            context.Response.Headers.Allow = "POST, DELETE";
+            context.Response.Headers.Allow = stateless ? "POST" : "POST, DELETE";
             context.Response.Headers.CacheControl = "no-store";
             return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
         }).WithOrder(-1).ShortCircuit();
